@@ -21,8 +21,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from hallucinations import is_hallucination
-from stop_phrase import matching_stop_phrase, parse_stop_phrases
+from hallucinations import is_hallucination, is_prompt_echo
+from stop_phrase import matching_stop_phrase, parse_stop_phrases, recites_all_stop_phrases
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 MEETINGS = DATA_DIR / "meetings"
@@ -47,6 +47,9 @@ STOP_PHRASES = parse_stop_phrases(os.environ.get("STOP_PHRASE"))
 STOP_MODEL = os.environ.get("WHISPER_STOP_MODEL", "small")
 # Au-delà, une prise de parole est trop longue pour être juste la phrase d'arrêt : on ne la transcrit pas en direct.
 STOP_MAX_SEGMENT_MS = 15_000
+# En deçà, une prise de parole est trop courte pour être une phrase d'arrêt (les vraies durent 1 à 4 s) :
+# sur un son aussi bref, Whisper invente plus qu'il n'entend.
+STOP_MIN_SEGMENT_MS = 800
 
 log = logging.getLogger("transcriber")
 
@@ -109,7 +112,7 @@ def transcribe_segment(model, meeting_dir: Path, seg: dict) -> list[dict]:
         text = piece.text.strip()
         if not text:
             continue
-        if is_hallucination(text):
+        if is_hallucination(text) or is_prompt_echo(text, INITIAL_PROMPT):
             log.info(
                 "%s : phrase inventée retirée (%s, no_speech=%.2f, logprob=%.2f) : « %s »",
                 meeting_dir.name, seg["speaker"], piece.no_speech_prob, piece.avg_logprob, text,
@@ -258,7 +261,7 @@ def watch_stop_phrase() -> None:
                 if seg["file"] in done:
                     continue
                 done.add(seg["file"])
-                if seg["durationMs"] > STOP_MAX_SEGMENT_MS:
+                if not STOP_MIN_SEGMENT_MS <= seg["durationMs"] <= STOP_MAX_SEGMENT_MS:
                     continue
                 try:
                     pieces, _ = model.transcribe(
@@ -267,14 +270,21 @@ def watch_stop_phrase() -> None:
                         beam_size=1,
                         vad_filter=True,
                         condition_on_previous_text=False,
-                        # Oriente Whisper vers la bonne orthographe des phrases.
-                        initial_prompt=". ".join(STOP_PHRASES),
+                        # Pas d'initial_prompt avec les phrases d'arrêt : sur un son bref ou confus, Whisper
+                        # recopie son prompt et « entend » alors la phrase. La comparaison approchée de
+                        # stop_phrase suffit à absorber ses petites fautes.
                     )
                     text = " ".join(p.text.strip() for p in pieces)
                 except Exception:  # noqa: BLE001 — un fichier illisible ne doit pas arrêter la surveillance
                     log.exception("%s : lecture de %s", meeting_dir.name, seg["file"])
                     continue
                 phrase = matching_stop_phrase(text, STOP_PHRASES)
+                if phrase and recites_all_stop_phrases(text, STOP_PHRASES):
+                    log.warning(
+                        "%s : phrases d'arrêt toutes recopiées par Whisper, ignoré (%s, %d ms : « %s »)",
+                        meeting_dir.name, seg["speaker"], seg["durationMs"], text,
+                    )
+                    continue
                 if phrase:
                     log.info(
                         "%s : phrase d'arrêt « %s » dite par %s (« %s »)", meeting_dir.name, phrase, seg["speaker"], text

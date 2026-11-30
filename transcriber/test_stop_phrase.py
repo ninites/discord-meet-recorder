@@ -1,6 +1,6 @@
 import unittest
 
-from stop_phrase import ends_with_stop_phrase, matching_stop_phrase, parse_stop_phrases
+from stop_phrase import ends_with_stop_phrase, matching_stop_phrase, parse_stop_phrases, recites_all_stop_phrases
 
 PHRASE = "merci Claude pour les travaux"
 
@@ -50,6 +50,25 @@ class PlusieursPhrasesTest(unittest.TestCase):
         self.assertIsNone(matching_stop_phrase("On coupe là pour aujourd'hui.", self.PHRASES))
         self.assertIsNone(matching_stop_phrase("Claude coupe l'enregistrement quand on lui dit, c'est pratique non ?", self.PHRASES))
         self.assertIsNone(matching_stop_phrase("Merci Claude pour les travaux", []))
+
+
+
+class RecopiageTest(unittest.TestCase):
+    PHRASES = ["merci Claude pour les travaux", "Claude, tu peux disposer"]
+
+    def test_recopiage_de_toutes_les_phrases(self):
+        # Le 2026-11-30, sur 0,6 s de « S'il vous plaît », le modèle d'écoute a rendu son prompt.
+        self.assertTrue(recites_all_stop_phrases("du Claude pour les travaux. Claude, tu peux disposer", self.PHRASES))
+        self.assertTrue(
+            recites_all_stop_phrases("Il suffit de dire merci Claude pour les travaux et Claude, tu peux disposer.", self.PHRASES)
+        )
+
+    def test_une_seule_phrase_dite(self):
+        self.assertFalse(recites_all_stop_phrases("Bon, Claude, tu peux disposer ?", self.PHRASES))
+        self.assertFalse(recites_all_stop_phrases("Merci Claude pour les travaux.", self.PHRASES))
+
+    def test_une_seule_phrase_configuree(self):
+        self.assertFalse(recites_all_stop_phrases("Merci Claude pour les travaux.", self.PHRASES[:1]))
 
 
 if __name__ == "__main__":
